@@ -52,3 +52,30 @@ export function nonNegative(value: unknown, fallback = 0): number {
   if (!Number.isFinite(num)) return fallback;
   return Math.max(0, num);
 }
+
+// Nepal mobile numbers: 10 local digits starting with 96/97/98, optionally
+// prefixed with the +977 (or 977 / 00977) country code. Used for Customer
+// records specifically (see /api/customers) — isValidPhone above stays as
+// the generic, country-agnostic check already used for the POS/sale
+// customer-info fields elsewhere.
+const NEPAL_MOBILE_PREFIXES = ["96", "97", "98"];
+
+/**
+ * Normalizes a Nepal mobile number to its local 10-digit form (e.g.
+ * "9812345678"), stripping spaces/dashes/parens and a leading country code.
+ * Returns null if the value isn't a recognizable Nepal mobile number.
+ */
+export function normalizeNepalPhone(value: string): string | null {
+  let digits = value.trim().replace(/[\s()-]/g, "");
+  if (digits.startsWith("+977")) digits = digits.slice(4);
+  else if (digits.startsWith("00977")) digits = digits.slice(5);
+  else if (digits.startsWith("977") && digits.length > 10) digits = digits.slice(3);
+
+  if (!/^\d{10}$/.test(digits)) return null;
+  if (!NEPAL_MOBILE_PREFIXES.includes(digits.slice(0, 2))) return null;
+  return digits;
+}
+
+export function isValidNepalPhone(value: string): boolean {
+  return normalizeNepalPhone(value) !== null;
+}

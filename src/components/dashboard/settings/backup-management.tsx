@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -35,6 +35,8 @@ import {
   XCircle,
   Clock,
   AlertTriangle,
+  Upload,
+  FileArchive,
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
@@ -57,12 +59,46 @@ interface BackupsResponse {
   nextScheduledAt: string | null;
 }
 
+interface RestorePreview {
+  application: string;
+  version: number;
+  backupVersion: string;
+  generatedAt: string;
+  counts: Record<string, number>;
+}
+
 function formatBytes(bytes: number | null): string {
   if (bytes === null) return "-";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+function backupType(triggeredBy: string): { label: string; className: string } {
+  if (triggeredBy.startsWith("scheduler")) return { label: "Automatic", className: "bg-blue-500 text-white" };
+  if (triggeredBy.startsWith("upload:")) return { label: "Uploaded", className: "bg-violet-500 text-white" };
+  return { label: "Manual", className: "bg-slate-500 text-white" };
+}
+
+const PREVIEW_LABELS: Record<string, string> = {
+  users: "Users",
+  categories: "Categories",
+  products: "Products",
+  productVariants: "Product Variants",
+  inventoryLogs: "Inventory Records",
+  suppliers: "Suppliers",
+  purchases: "Purchase Orders",
+  purchaseItems: "Purchase Items",
+  promotions: "Promotions",
+  promotionProducts: "Promotion Links",
+  coupons: "Coupons",
+  customers: "Customers",
+  sales: "Sales",
+  saleItems: "Sale Items",
+  paymentTransactions: "Payments",
+  settings: "Settings",
+  auditLogs: "Audit Logs",
+};
 
 const statusMeta: Record<BackupRecord["status"], { label: string; icon: typeof CheckCircle2; className: string }> = {
   SUCCESS: { label: "Success", icon: CheckCircle2, className: "bg-emerald-500 text-white" },
@@ -78,7 +114,12 @@ export function BackupManagement() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
   const [restoreConfirmText, setRestoreConfirmText] = useState("");
+  const [restoreAck, setRestoreAck] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -159,8 +200,60 @@ export function BackupManagement() {
     }
   }
 
+  // Restore preview (§18): loaded whenever a restore is opened, whether
+  // from an existing history row or right after an upload. Never mutates
+  // anything — just reads/validates the file so the administrator can see
+  // exactly what they're about to replace their data with.
+  async function openRestoreDialog(record: BackupRecord, preloaded?: RestorePreview) {
+    setRestoreTarget(record);
+    setRestoreConfirmText("");
+    setRestoreAck(false);
+    if (preloaded) {
+      setRestorePreview(preloaded);
+      return;
+    }
+    setRestorePreview(null);
+    setIsLoadingPreview(true);
+    try {
+      const response = await fetch(`/api/backups/${record.id}/preview`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Failed to load preview");
+      setRestorePreview(result);
+    } catch (error) {
+      toast.error("Could not load backup preview", {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setIsLoadingPreview(false);
+    }
+  }
+
+  async function handleUploadFile(file: File) {
+    setIsUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/backups/upload", { method: "POST", body: formData });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Upload failed");
+
+      toast.success("Backup file validated", {
+        description: "Review the details below before restoring.",
+      });
+      await load();
+      await openRestoreDialog(result.record, result.preview);
+    } catch (error) {
+      toast.error("Upload failed", {
+        description: error instanceof Error ? error.message : "The selected file is not a valid Petly POS backup.",
+      });
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   async function handleRestore() {
-    if (!restoreTarget || restoreConfirmText !== "RESTORE") return;
+    if (!restoreTarget || restoreConfirmText !== "RESTORE" || !restoreAck) return;
     setIsRestoring(true);
     try {
       const response = await fetch(`/api/backups/${restoreTarget.id}/restore`, {
@@ -180,7 +273,9 @@ export function BackupManagement() {
     } finally {
       setIsRestoring(false);
       setRestoreTarget(null);
+      setRestorePreview(null);
       setRestoreConfirmText("");
+      setRestoreAck(false);
     }
   }
 
@@ -261,11 +356,64 @@ export function BackupManagement() {
         </Card>
       </div>
 
-      <div className="flex justify-end">
-        <Button onClick={handleCreateBackup} disabled={isCreating}>
-          {isCreating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
-          Create Backup Now
-        </Button>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Create Backup</CardTitle>
+            <CardDescription>Protect your Petly POS data on demand.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Last Backup:{" "}
+              {last ? format(new Date(last.startedAt), "MMM d, yyyy, hh:mm a") : "Never"}
+            </p>
+            <div className="flex gap-2">
+              <Button onClick={handleCreateBackup} disabled={isCreating}>
+                {isCreating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
+                Create Backup
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!last || last.status !== "SUCCESS"}
+                onClick={() => last && handleDownload(last)}
+              >
+                <Download className="mr-2 h-4 w-4" />
+                Download Backup
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Restore Backup</CardTitle>
+            <CardDescription>Upload an existing Petly backup file.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".gz,.json.gz"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleUploadFile(file);
+              }}
+            />
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={isUploading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {isUploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
+              {isUploading ? "Validating..." : "Choose Backup File"}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              The file is validated first — you&apos;ll review what it contains before anything is restored.
+            </p>
+          </CardContent>
+        </Card>
       </div>
 
       <Card>
@@ -273,14 +421,14 @@ export function BackupManagement() {
           <CardTitle>Backup History</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border">
+          <div className="rounded-lg border overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Filename</TableHead>
+                  <TableHead>Type</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Size</TableHead>
-                  <TableHead>Triggered By</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -296,14 +444,17 @@ export function BackupManagement() {
                 ) : (
                   data.records.map((record) => {
                     const meta = statusMeta[record.status];
+                    const type = backupType(record.triggeredBy);
                     return (
                       <TableRow key={record.id}>
                         <TableCell className="font-mono text-xs">{record.filename}</TableCell>
                         <TableCell>
+                          <Badge className={type.className}>{type.label}</Badge>
+                        </TableCell>
+                        <TableCell>
                           <Badge className={meta.className}>{meta.label}</Badge>
                         </TableCell>
                         <TableCell>{formatBytes(record.sizeBytes)}</TableCell>
-                        <TableCell className="text-sm text-muted-foreground">{record.triggeredBy}</TableCell>
                         <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
                           {format(new Date(record.startedAt), "MMM d, yyyy HH:mm")}
                         </TableCell>
@@ -322,7 +473,7 @@ export function BackupManagement() {
                               variant="ghost"
                               size="icon"
                               disabled={record.status !== "SUCCESS"}
-                              onClick={() => setRestoreTarget(record)}
+                              onClick={() => openRestoreDialog(record)}
                               title="Restore"
                             >
                               <RefreshCcw className="h-4 w-4" />
@@ -370,23 +521,91 @@ export function BackupManagement() {
 
       <AlertDialog
         open={!!restoreTarget}
-        onOpenChange={() => {
+        onOpenChange={(open) => {
+          if (open) return;
           setRestoreTarget(null);
+          setRestorePreview(null);
           setRestoreConfirmText("");
+          setRestoreAck(false);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />
-              Restore from backup?
+              Restore Backup
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-3">
+              <div className="space-y-4 text-left">
                 <p>
-                  This will <strong>replace all current data</strong> (products, sales, purchases, customers, and
-                  more) with the contents of &quot;{restoreTarget?.filename}&quot;. This action cannot be undone.
+                  Restoring &quot;{restoreTarget?.filename}&quot; may replace or modify existing system data.
                 </p>
+
+                <div className="rounded-lg border p-3 space-y-2">
+                  <p className="text-xs font-semibold text-foreground">Backup Information</p>
+                  {isLoadingPreview ? (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                      <Loader2 className="h-4 w-4 animate-spin" /> Loading preview...
+                    </div>
+                  ) : restorePreview ? (
+                    <>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground">Created</span>
+                        <span className="text-foreground">
+                          {format(new Date(restorePreview.generatedAt), "MMM d, yyyy HH:mm")}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground">Version</span>
+                        <span className="text-foreground">{restorePreview.backupVersion}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-2 border-t">
+                        {Object.entries(restorePreview.counts)
+                          .filter(([key]) => ["products", "customers", "sales", "inventoryLogs", "paymentTransactions", "users"].includes(key))
+                          .map(([key, count]) => (
+                            <div key={key} className="flex justify-between text-xs">
+                              <span className="text-muted-foreground">{PREVIEW_LABELS[key] || key}</span>
+                              <span className="font-medium text-foreground">{count.toLocaleString()}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Could not load preview.</p>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-destructive flex items-center gap-1">
+                    <AlertTriangle className="h-3.5 w-3.5" /> WARNING
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Restoring this backup may replace or modify existing system data. Create a current backup
+                    before continuing if you haven&apos;t already.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isCreating}
+                    onClick={handleCreateBackup}
+                  >
+                    {isCreating && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                    <FileArchive className="mr-2 h-3.5 w-3.5" />
+                    Create Backup First
+                  </Button>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={restoreAck}
+                    onChange={(e) => setRestoreAck(e.target.checked)}
+                  />
+                  <span>I understand that restoring this backup may modify existing data.</span>
+                </label>
+
                 <div className="space-y-1.5">
                   <Label htmlFor="restore-confirm">
                     Type <strong>RESTORE</strong> to confirm
@@ -405,7 +624,7 @@ export function BackupManagement() {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleRestore}
-              disabled={isRestoring || restoreConfirmText !== "RESTORE"}
+              disabled={isRestoring || restoreConfirmText !== "RESTORE" || !restoreAck}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isRestoring ? "Restoring..." : "Confirm Restore"}

@@ -280,6 +280,21 @@ export async function POST(request: Request) {
       );
     }
 
+    // Linking a customer to a sale (§8) is optional — a walk-in sale with
+    // only a free-text customer name is still valid — but if a customerId
+    // is sent it must reference a real, active customer, and its stored
+    // identity is used to fill in any snapshot field the client left blank.
+    let customer: { id: string; name: string; phone: string | null; email: string | null } | null = null;
+    if (data.customerId) {
+      customer = await prisma.customer.findUnique({
+        where: { id: String(data.customerId) },
+        select: { id: true, name: true, phone: true, email: true },
+      });
+      if (!customer) {
+        return NextResponse.json({ message: "Selected customer not found" }, { status: 400 });
+      }
+    }
+
     const sale = await prisma.$transaction(async (tx) => {
       const today = new Date();
       const startOfDay = new Date(today);
@@ -293,6 +308,7 @@ export async function POST(request: Request) {
           userId: session.user.id,
           couponId,
           promotionId,
+          customerId: customer?.id ?? null,
           subtotal: toDecimal(subtotal),
           discountAmount: toDecimal(discountAmount),
           taxAmount: toDecimal(taxAmount),
@@ -300,9 +316,13 @@ export async function POST(request: Request) {
           paymentMethod,
           amountPaid: toDecimal(amountPaid),
           changeGiven: toDecimal(changeGiven),
-          customerName: data.customerName || null,
-          customerPhone: data.customerPhone || null,
-          customerEmail: data.customerEmail || null,
+          // Snapshot fields (see schema comment on Sale.customerName): a
+          // client-supplied value wins, falling back to the linked
+          // customer's stored info, so the receipt/email always has
+          // something to show even if only a customerId was sent.
+          customerName: data.customerName || customer?.name || null,
+          customerPhone: data.customerPhone || customer?.phone || null,
+          customerEmail: data.customerEmail || customer?.email || null,
           notes: data.notes || null,
           paymentTransactionId,
         },
@@ -421,8 +441,8 @@ export async function POST(request: Request) {
         await sendOrderConfirmationEmail({
           receiptNumber: sale.receiptNumber,
           orderDate: sale.createdAt,
-          customerName: data.customerName || "Valued Customer",
-          customerEmail: data.customerEmail || "",
+          customerName: data.customerName || customer?.name || "Valued Customer",
+          customerEmail: data.customerEmail || customer?.email || "",
           paymentMethod: sale.paymentMethod,
           items: emailItems,
           subtotal,

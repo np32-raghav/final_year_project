@@ -36,9 +36,13 @@ import {
   Ticket,
   Tag,
   User,
+  UserPlus,
+  UserCheck,
   X,
   ShoppingCart,
   Barcode,
+  Loader2,
+  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { CheckoutDialog } from "./checkout-dialog";
@@ -47,6 +51,15 @@ import { useStoreSettings } from "@/lib/store-settings";
 import { type Serialized, isValidEmail, isValidPhone } from "@/lib/utils";
 import type { Product, Category, ProductVariant, Promotion, PromotionProduct } from "@prisma/client";
 import type { UserRole } from "@prisma/client";
+
+interface CustomerSearchResult {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  isActive: boolean;
+}
 
 type ProductWithRelations = Serialized<Product & {
   category: Category;
@@ -113,6 +126,111 @@ export function POSTerminal({
   });
   const [customerErrors, setCustomerErrors] = useState<{ name?: string; phone?: string; email?: string }>({});
 
+  // Customer lookup/creation for the current sale (§8, §10). A selected or
+  // newly-created customer sets `selectedCustomerId`, which is sent to
+  // /api/sales as `customerId` so the sale is linked via a real database
+  // relationship. Typing a name/phone/email manually below (without
+  // selecting a customer) still works exactly as before — a walk-in sale
+  // that only stores the free-text snapshot fields on the Sale itself.
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerResults, setCustomerResults] = useState<CustomerSearchResult[]>([]);
+  const [isSearchingCustomers, setIsSearchingCustomers] = useState(false);
+  const [showAddCustomerForm, setShowAddCustomerForm] = useState(false);
+  const [newCustomer, setNewCustomer] = useState({ name: "", phone: "", email: "", address: "", notes: "" });
+  const [newCustomerErrors, setNewCustomerErrors] = useState<{ name?: string; phone?: string; email?: string }>({});
+  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
+  const [duplicateCustomer, setDuplicateCustomer] = useState<CustomerSearchResult | null>(null);
+
+  // Debounced customer search — fires ~300ms after typing stops so every
+  // keystroke doesn't hit the API. Stale results from a previous query are
+  // never explicitly cleared here (that would be a setState call directly
+  // in the effect body) — the render below only displays results while
+  // there's still text in the search box, so an emptied box just hides
+  // them instead.
+  useEffect(() => {
+    if (selectedCustomerId || !customerQuery.trim()) {
+      return;
+    }
+    const handle = setTimeout(async () => {
+      setIsSearchingCustomers(true);
+      try {
+        const response = await fetch(`/api/customers?search=${encodeURIComponent(customerQuery.trim())}&limit=8`);
+        if (response.ok) {
+          setCustomerResults(await response.json());
+        }
+      } catch {
+        // Silent — the search box just shows no results; not worth a toast
+        // interrupting the cashier for a transient lookup failure.
+      } finally {
+        setIsSearchingCustomers(false);
+      }
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [customerQuery, selectedCustomerId]);
+
+  const selectCustomer = useCallback((c: CustomerSearchResult) => {
+    setSelectedCustomerId(c.id);
+    setCustomerInfo({ name: c.name, phone: c.phone || "", email: c.email || "" });
+    setCustomerErrors({});
+    setCustomerQuery("");
+    setCustomerResults([]);
+    setShowAddCustomerForm(false);
+    setDuplicateCustomer(null);
+  }, []);
+
+  const clearSelectedCustomer = useCallback(() => {
+    setSelectedCustomerId(null);
+    setCustomerInfo({ name: "", phone: "", email: "" });
+  }, []);
+
+  const validateNewCustomer = useCallback(() => {
+    const errors: { name?: string; phone?: string; email?: string } = {};
+    if (!newCustomer.name.trim()) errors.name = "Customer name is required";
+    if (!newCustomer.phone.trim()) errors.phone = "Phone number is required";
+    else if (!isValidPhone(newCustomer.phone)) errors.phone = "Enter a valid phone number";
+    if (newCustomer.email.trim() && !isValidEmail(newCustomer.email)) errors.email = "Enter a valid email address";
+    setNewCustomerErrors(errors);
+    return Object.keys(errors).length === 0;
+  }, [newCustomer]);
+
+  const handleCreateCustomer = useCallback(async () => {
+    if (!validateNewCustomer()) return;
+    setIsCreatingCustomer(true);
+    setDuplicateCustomer(null);
+    try {
+      const response = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newCustomer),
+      });
+      const result = await response.json();
+
+      if (response.status === 409 && result.code === "DUPLICATE_PHONE") {
+        setDuplicateCustomer(result.customer);
+        toast.error("Customer already exists", {
+          description: "A customer with this phone number already exists. Use the existing customer instead.",
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error(result.message || "Could not create customer");
+      }
+
+      toast.success("Customer successfully added", { description: result.name });
+      selectCustomer(result);
+      setNewCustomer({ name: "", phone: "", email: "", address: "", notes: "" });
+      setNewCustomerErrors({});
+    } catch (error) {
+      toast.error("Unable to create customer", {
+        description: error instanceof Error ? error.message : "Please try again",
+      });
+    } finally {
+      setIsCreatingCustomer(false);
+    }
+  }, [newCustomer, validateNewCustomer, selectCustomer]);
+
   // Focus search on mount and after barcode scan
   useEffect(() => {
     searchInputRef.current?.focus();
@@ -167,7 +285,13 @@ export function POSTerminal({
       return [...prev, { id: itemId, productId: product.id, variantId: variant?.id, name: product.name, variantName: variant?.name, price, quantity: 1, taxRate: Number(product.taxRate) }];
     });
 
-    toast.success("Added to cart", { description: `${product.name}${variant ? ` - ${variant.name}` : ""}` });
+    // Deliberately silent: a toast here used to pop up over/near the
+    // customer info section on every single click, covering the Name/Phone
+    // fields and interrupting the cashier's workflow. The cart list itself
+    // (and its updated quantity/subtotal/total) is the only feedback a
+    // product add needs — errors (out of stock, exceeds available qty)
+    // still surface via toast.error above, since those need the cashier's
+    // attention.
   }, []);
 
   // Handle barcode scanner input
@@ -232,6 +356,13 @@ export function POSTerminal({
     setCouponCode("");
     setCustomerInfo({ name: "", phone: "", email: "" });
     setCustomerErrors({});
+    setSelectedCustomerId(null);
+    setCustomerQuery("");
+    setCustomerResults([]);
+    setShowAddCustomerForm(false);
+    setNewCustomer({ name: "", phone: "", email: "", address: "", notes: "" });
+    setNewCustomerErrors({});
+    setDuplicateCustomer(null);
   };
 
   const validateCustomer = useCallback(() => {
@@ -758,62 +889,232 @@ export function POSTerminal({
 
       {/* Customer Sheet */}
       <Sheet open={customerSheetOpen} onOpenChange={setCustomerSheetOpen}>
-        <SheetContent>
+        <SheetContent className="overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>Customer Information</SheetTitle>
+            <SheetTitle>Customer</SheetTitle>
           </SheetHeader>
-          <div className="space-y-4 mt-6 px-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">
-                Name <span className="text-destructive">*</span>
-              </label>
-              <Input
-                placeholder="Customer name"
-                value={customerInfo.name}
-                onChange={(e) => {
-                  setCustomerInfo({ ...customerInfo, name: e.target.value });
-                  if (customerErrors.name) setCustomerErrors({ ...customerErrors, name: undefined });
-                }}
-                aria-invalid={!!customerErrors.name}
-                className={customerErrors.name ? "border-destructive" : ""}
-              />
-              {customerErrors.name && (
-                <p className="text-xs text-destructive">{customerErrors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone</label>
-              <Input
-                placeholder="Phone number"
-                value={customerInfo.phone}
-                onChange={(e) => {
-                  setCustomerInfo({ ...customerInfo, phone: e.target.value });
-                  if (customerErrors.phone) setCustomerErrors({ ...customerErrors, phone: undefined });
-                }}
-                aria-invalid={!!customerErrors.phone}
-                className={customerErrors.phone ? "border-destructive" : ""}
-              />
-              {customerErrors.phone && (
-                <p className="text-xs text-destructive">{customerErrors.phone}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Email</label>
-              <Input
-                type="email"
-                placeholder="email@example.com"
-                value={customerInfo.email}
-                onChange={(e) => {
-                  setCustomerInfo({ ...customerInfo, email: e.target.value });
-                  if (customerErrors.email) setCustomerErrors({ ...customerErrors, email: undefined });
-                }}
-                aria-invalid={!!customerErrors.email}
-                className={customerErrors.email ? "border-destructive" : ""}
-              />
-              {customerErrors.email && (
-                <p className="text-xs text-destructive">{customerErrors.email}</p>
-              )}
-            </div>
+          <div className="space-y-4 mt-6 px-4 pb-6">
+            {selectedCustomerId ? (
+              <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-2">
+                <div className="flex items-center gap-2 text-primary">
+                  <UserCheck className="h-4 w-4" />
+                  <span className="text-sm font-semibold">Selected Customer</span>
+                </div>
+                <p className="font-medium">{customerInfo.name}</p>
+                {customerInfo.phone && <p className="text-sm text-muted-foreground">{customerInfo.phone}</p>}
+                {customerInfo.email && <p className="text-sm text-muted-foreground">{customerInfo.email}</p>}
+                <Button variant="outline" size="sm" onClick={clearSelectedCustomer}>
+                  Change Customer
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Search Customer</label>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Search by name or phone..."
+                      value={customerQuery}
+                      onChange={(e) => setCustomerQuery(e.target.value)}
+                      className="pl-9"
+                    />
+                    {isSearchingCustomers && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                    )}
+                  </div>
+                  {customerQuery.trim() && customerResults.length > 0 && (
+                    <div className="rounded-lg border divide-y max-h-60 overflow-y-auto">
+                      {customerResults.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className="w-full text-left p-3 hover:bg-muted/50 transition-colors"
+                          onClick={() => selectCustomer(c)}
+                        >
+                          <p className="font-medium text-sm">{c.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {[c.phone, c.email].filter(Boolean).join(" · ") || "No contact info"}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {customerQuery.trim() && !isSearchingCustomers && customerResults.length === 0 && (
+                    <p className="text-xs text-muted-foreground">No matching customers found.</p>
+                  )}
+                </div>
+
+                {!showAddCustomerForm ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setShowAddCustomerForm(true)}
+                  >
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Add New Customer
+                  </Button>
+                ) : (
+                  <div className="rounded-lg border p-4 space-y-3">
+                    <p className="text-sm font-semibold">Add Customer</p>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">
+                        Customer Name <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        placeholder="Customer name"
+                        value={newCustomer.name}
+                        onChange={(e) => {
+                          setNewCustomer({ ...newCustomer, name: e.target.value });
+                          if (newCustomerErrors.name) setNewCustomerErrors({ ...newCustomerErrors, name: undefined });
+                        }}
+                        aria-invalid={!!newCustomerErrors.name}
+                        className={newCustomerErrors.name ? "border-destructive" : ""}
+                      />
+                      {newCustomerErrors.name && <p className="text-xs text-destructive">{newCustomerErrors.name}</p>}
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">
+                        Phone Number <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        placeholder="98XXXXXXXX"
+                        value={newCustomer.phone}
+                        onChange={(e) => {
+                          setNewCustomer({ ...newCustomer, phone: e.target.value });
+                          if (newCustomerErrors.phone) setNewCustomerErrors({ ...newCustomerErrors, phone: undefined });
+                          setDuplicateCustomer(null);
+                        }}
+                        aria-invalid={!!newCustomerErrors.phone}
+                        className={newCustomerErrors.phone ? "border-destructive" : ""}
+                      />
+                      {newCustomerErrors.phone && <p className="text-xs text-destructive">{newCustomerErrors.phone}</p>}
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">Email</label>
+                      <Input
+                        type="email"
+                        placeholder="email@example.com"
+                        value={newCustomer.email}
+                        onChange={(e) => {
+                          setNewCustomer({ ...newCustomer, email: e.target.value });
+                          if (newCustomerErrors.email) setNewCustomerErrors({ ...newCustomerErrors, email: undefined });
+                        }}
+                        aria-invalid={!!newCustomerErrors.email}
+                        className={newCustomerErrors.email ? "border-destructive" : ""}
+                      />
+                      {newCustomerErrors.email && <p className="text-xs text-destructive">{newCustomerErrors.email}</p>}
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">Address</label>
+                      <Input
+                        placeholder="Address (optional)"
+                        value={newCustomer.address}
+                        onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })}
+                      />
+                    </div>
+
+                    {duplicateCustomer && (
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                          A customer with this phone number already exists: <strong>{duplicateCustomer.name}</strong>
+                        </p>
+                        <Button size="sm" variant="outline" onClick={() => selectCustomer(duplicateCustomer)}>
+                          Use Existing Customer
+                        </Button>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => {
+                          setShowAddCustomerForm(false);
+                          setNewCustomer({ name: "", phone: "", email: "", address: "", notes: "" });
+                          setNewCustomerErrors({});
+                          setDuplicateCustomer(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        className="flex-1"
+                        disabled={isCreatingCustomer}
+                        onClick={handleCreateCustomer}
+                      >
+                        {isCreatingCustomer ? (
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                          <Check className="h-4 w-4 mr-2" />
+                        )}
+                        Save Customer
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <Separator />
+                <p className="text-xs text-muted-foreground">
+                  Or enter details for this sale only (no customer record will be saved):
+                </p>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">
+                    Name <span className="text-destructive">*</span>
+                  </label>
+                  <Input
+                    placeholder="Customer name"
+                    value={customerInfo.name}
+                    onChange={(e) => {
+                      setCustomerInfo({ ...customerInfo, name: e.target.value });
+                      if (customerErrors.name) setCustomerErrors({ ...customerErrors, name: undefined });
+                    }}
+                    aria-invalid={!!customerErrors.name}
+                    className={customerErrors.name ? "border-destructive" : ""}
+                  />
+                  {customerErrors.name && (
+                    <p className="text-xs text-destructive">{customerErrors.name}</p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Phone</label>
+                  <Input
+                    placeholder="Phone number"
+                    value={customerInfo.phone}
+                    onChange={(e) => {
+                      setCustomerInfo({ ...customerInfo, phone: e.target.value });
+                      if (customerErrors.phone) setCustomerErrors({ ...customerErrors, phone: undefined });
+                    }}
+                    aria-invalid={!!customerErrors.phone}
+                    className={customerErrors.phone ? "border-destructive" : ""}
+                  />
+                  {customerErrors.phone && (
+                    <p className="text-xs text-destructive">{customerErrors.phone}</p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Email</label>
+                  <Input
+                    type="email"
+                    placeholder="email@example.com"
+                    value={customerInfo.email}
+                    onChange={(e) => {
+                      setCustomerInfo({ ...customerInfo, email: e.target.value });
+                      if (customerErrors.email) setCustomerErrors({ ...customerErrors, email: undefined });
+                    }}
+                    aria-invalid={!!customerErrors.email}
+                    className={customerErrors.email ? "border-destructive" : ""}
+                  />
+                  {customerErrors.email && (
+                    <p className="text-xs text-destructive">{customerErrors.email}</p>
+                  )}
+                </div>
+              </>
+            )}
+
             <Button
               className="w-full"
               onClick={() => {
@@ -822,7 +1123,7 @@ export function POSTerminal({
                 }
               }}
             >
-              Save
+              Done
             </Button>
           </div>
         </SheetContent>
@@ -849,6 +1150,7 @@ export function POSTerminal({
             : null
         }
         customerInfo={customerInfo}
+        customerId={selectedCustomerId}
         userId={user.id}
         onComplete={handleCheckoutComplete}
       />

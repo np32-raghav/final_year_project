@@ -7,6 +7,7 @@ import {
   Package,
   FolderTree,
   Users,
+  Contact,
   Truck,
   ShoppingCart,
   Tag,
@@ -122,6 +123,17 @@ const menuItems = [
         title: "Low Stock Alerts",
         href: "/dashboard/low-stock",
         icon: AlertTriangle,
+        roles: ["ADMIN", "MANAGER"],
+      },
+    ],
+  },
+  {
+    title: "Customers",
+    items: [
+      {
+        title: "Customers",
+        href: "/dashboard/customers",
+        icon: Contact,
         roles: ["ADMIN", "MANAGER"],
       },
     ],

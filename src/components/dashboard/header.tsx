@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   ShoppingCart,
   Package,
+  DatabaseBackup,
   Loader2,
   RefreshCw,
   CheckCheck,
@@ -32,7 +33,7 @@ import type { UserRole } from "@prisma/client";
 
 interface Notification {
   id: string;
-  type: "low_stock" | "sale" | "purchase";
+  type: "low_stock" | "sale" | "purchase" | "backup_failed";
   title: string;
   message: string;
   urgent: boolean;
@@ -150,6 +151,8 @@ export function DashboardHeader({ user }: { user: User }) {
         return <ShoppingCart className="h-4 w-4 text-emerald-500" />;
       case "purchase":
         return <Package className="h-4 w-4 text-blue-500" />;
+      case "backup_failed":
+        return <DatabaseBackup className="h-4 w-4 text-destructive" />;
     }
   };
 
@@ -158,6 +161,7 @@ export function DashboardHeader({ user }: { user: User }) {
       return urgent ? "bg-destructive" : "bg-amber-500";
     }
     if (type === "sale") return "bg-emerald-500";
+    if (type === "backup_failed") return "bg-destructive";
     return "bg-blue-500";
   };
 

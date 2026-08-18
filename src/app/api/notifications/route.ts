@@ -55,6 +55,19 @@ export async function GET() {
       take: 5,
     });
 
+    // Get recent failed backups (§25 — a failed scheduled/manual backup must
+    // never fail silently). Admin-only, same as everything else on this
+    // endpoint; scoped to the last 48h so a long-since-acknowledged failure
+    // doesn't linger in the bell forever.
+    const recentFailedBackups =
+      session.user.role === "ADMIN"
+        ? await prisma.backupRecord.findMany({
+            where: { status: "FAILED", startedAt: { gte: new Date(Date.now() - 48 * 60 * 60 * 1000) } },
+            orderBy: { startedAt: "desc" },
+            take: 5,
+          })
+        : [];
+
     // Get pending purchase orders
     const pendingPurchases = await prisma.purchase.findMany({
       where: {
@@ -74,13 +87,28 @@ export async function GET() {
     // Build notifications array
     const notifications: Array<{
       id: string;
-      type: "low_stock" | "sale" | "purchase";
+      type: "low_stock" | "sale" | "purchase" | "backup_failed";
       title: string;
       message: string;
       urgent: boolean;
       link: string;
       createdAt: Date;
     }> = [];
+
+    // Add failed-backup notifications
+    recentFailedBackups.forEach((backup) => {
+      notifications.push({
+        id: `backup-${backup.id}`,
+        type: "backup_failed",
+        title: "Backup Failed",
+        message: backup.errorMessage
+          ? `The ${backup.triggeredBy.startsWith("scheduler") ? "scheduled" : "manual"} backup could not be completed: ${backup.errorMessage}`
+          : "A backup could not be completed",
+        urgent: true,
+        link: "/dashboard/settings/backups",
+        createdAt: backup.startedAt,
+      });
+    });
 
     // Add low stock notifications
     lowStockProducts.forEach((product) => {

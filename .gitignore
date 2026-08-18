@@ -45,3 +45,8 @@ next-env.d.ts
 
 # automatic system backups (server-side only, never committed)
 /backups
+
+# private uploads (payment screenshots) — deliberately outside /public so
+# Next.js never serves them as static files; only reachable through the
+# authenticated /api/payments/[id]/screenshot route
+/uploads

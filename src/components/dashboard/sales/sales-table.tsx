@@ -19,8 +19,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { Search, Receipt, ShoppingCart, Download, Loader2, RotateCcw, QrCode, ImageIcon } from "lucide-react";
+import { Search, Receipt, ShoppingCart, Download, Loader2, RotateCcw, QrCode, ImageIcon, ExternalLink, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useCurrency } from "@/lib/currency";
@@ -82,6 +88,8 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
   const [dateTo, setDateTo] = useState(todayValue);
   const [isFiltering, setIsFiltering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [screenshotPaymentId, setScreenshotPaymentId] = useState<string | null>(null);
+  const [screenshotLoadFailed, setScreenshotLoadFailed] = useState(false);
 
   const filteredSales = salesData.filter(
     (sale) =>
@@ -536,15 +544,17 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
                       </div>
                     )}
                     {selectedSale.paymentTransaction.screenshotUrl && (
-                      <a
-                        href={selectedSale.paymentTransaction.screenshotUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <button
+                        type="button"
                         className="flex items-center gap-2 text-sm text-primary hover:underline"
+                        onClick={() => {
+                          setScreenshotLoadFailed(false);
+                          setScreenshotPaymentId(selectedSale.paymentTransaction!.id);
+                        }}
                       >
                         <ImageIcon className="h-4 w-4" />
                         View payment screenshot
-                      </a>
+                      </button>
                     )}
                   </div>
                 </>
@@ -553,6 +563,55 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Payment Screenshot Lightbox — the <img> below is a same-origin
+          request to the authenticated /api/payments/[id]/screenshot route,
+          so the browser sends the session cookie automatically; there's no
+          public URL to this image anywhere. */}
+      <Dialog
+        open={!!screenshotPaymentId}
+        onOpenChange={(open) => {
+          if (!open) {
+            setScreenshotPaymentId(null);
+            setScreenshotLoadFailed(false);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Payment Screenshot</DialogTitle>
+          </DialogHeader>
+          <div className="flex items-center justify-center rounded-lg border bg-muted/30 min-h-[240px] p-2">
+            {screenshotPaymentId && !screenshotLoadFailed ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={`/api/payments/${screenshotPaymentId}/screenshot`}
+                alt="Payment verification screenshot"
+                className="max-h-[60vh] w-auto rounded-md object-contain"
+                onError={() => setScreenshotLoadFailed(true)}
+              />
+            ) : (
+              <div className="flex flex-col items-center gap-2 text-center text-muted-foreground py-8">
+                <AlertTriangle className="h-8 w-8" />
+                <p className="text-sm">Unable to load payment screenshot.</p>
+              </div>
+            )}
+          </div>
+          {screenshotPaymentId && !screenshotLoadFailed && (
+            <div className="flex justify-end">
+              <a
+                href={`/api/payments/${screenshotPaymentId}/screenshot`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 text-sm text-primary hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Full Size
+              </a>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

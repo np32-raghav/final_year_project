@@ -76,6 +76,7 @@ interface CheckoutDialogProps {
     phone: string;
     email: string;
   };
+  customerId?: string | null;
   userId: string;
   onComplete: () => void;
 }
@@ -93,6 +94,7 @@ export function CheckoutDialog({
   coupon,
   promotion,
   customerInfo,
+  customerId,
   userId,
   onComplete,
 }: CheckoutDialogProps) {
@@ -328,6 +330,7 @@ export function CheckoutDialog({
           customerName: customerInfo.name || null,
           customerPhone: customerInfo.phone || null,
           customerEmail: customerInfo.email || null,
+          customerId: customerId || undefined,
           userId,
         }),
       });

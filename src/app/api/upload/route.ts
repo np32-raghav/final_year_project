@@ -4,6 +4,7 @@ import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import { isManagementRole } from "@/lib/authz";
+import { PAYMENT_SCREENSHOTS_DIR } from "@/lib/payment-screenshots";
 
 // Product images are a management function (ADMIN/MANAGER only). Payment
 // screenshots are uploaded by whoever is completing the sale — including a
@@ -64,8 +65,13 @@ export async function POST(request: Request) {
     const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
     const filename = `${timestamp}-${randomString}.${extension}`;
 
-    // Ensure upload directory exists
-    const uploadDir = path.join(process.cwd(), "public", "uploads", folder);
+    // Payment screenshots may contain sensitive payment info, so they're
+    // saved outside `public/` — never directly web-accessible, only through
+    // the authenticated /api/payments/[id]/screenshot route (see
+    // lib/payment-screenshots.ts). Product images (and anything else) stay
+    // under `public/uploads/<folder>` as before — those are meant to be
+    // publicly viewable without auth (e.g. shown in the POS grid).
+    const uploadDir = folder === "payments" ? PAYMENT_SCREENSHOTS_DIR : path.join(process.cwd(), "public", "uploads", folder);
     if (!existsSync(uploadDir)) {
       await mkdir(uploadDir, { recursive: true });
     }
@@ -76,7 +82,10 @@ export async function POST(request: Request) {
     const filePath = path.join(uploadDir, filename);
     await writeFile(filePath, buffer);
 
-    // Return the public URL
+    // For payments this "url" is really just a stored reference (resolved
+    // server-side via resolveScreenshotPath, never used as a literal
+    // browser-navigable link) — kept in the same `/uploads/<folder>/<file>`
+    // shape for backward compatibility with existing screenshotUrl values.
     const publicUrl = `/uploads/${folder}/${filename}`;
 
     return NextResponse.json({ url: publicUrl }, { status: 201 });
