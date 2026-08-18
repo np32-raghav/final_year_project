@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import QRCode from "qrcode";
+import { useState, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +12,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Banknote,
   CreditCard,
@@ -21,6 +31,8 @@ import {
   Loader2,
   Download,
   QrCode,
+  Upload,
+  ImageIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "next-auth/react";
@@ -91,9 +103,20 @@ export function CheckoutDialog({
   const [cardHolder, setCardHolder] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardCvc, setCardCvc] = useState("");
-  const [walletReference, setWalletReference] = useState("");
-  const [walletConfirmed, setWalletConfirmed] = useState(false);
+
+  // Real QR payment transaction state (§20-29): a PaymentTransaction is
+  // created server-side as soon as the cashier picks "Digital", and the
+  // sale can only be completed once it reaches VERIFIED status.
+  const [qrTransaction, setQrTransaction] = useState<{ id: string; reference: string; status: string } | null>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState<string | null>(null);
+  const [isCreatingQr, setIsCreatingQr] = useState(false);
+  const [verifyReference, setVerifyReference] = useState("");
+  const [verifyPaidAmount, setVerifyPaidAmount] = useState("");
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState<string | null>(null);
+  const [isSubmittingVerification, setIsSubmittingVerification] = useState(false);
+  const [showVerifyConfirm, setShowVerifyConfirm] = useState(false);
+
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedSale, setCompletedSale] = useState<{
     receiptNumber: string;
@@ -115,35 +138,110 @@ export function CheckoutDialog({
 
   const handlePaymentMethodChange = (value: string) => {
     setPaymentMethod(value);
-    if (value === "DIGITAL_WALLET" && !walletReference) {
-      setWalletReference(`DW-${Date.now()}`);
-      setWalletConfirmed(false);
+    if (value === "DIGITAL_WALLET" && !qrTransaction && !isCreatingQr) {
+      void createQrTransaction();
     }
   };
 
-  // Render a scannable QR code whenever a digital wallet reference is generated
-  useEffect(() => {
-    if (!walletReference) return;
-
-    const payload = JSON.stringify({
-      merchant: storeName,
-      amount: total.toFixed(2),
-      reference: walletReference,
-    });
-
-    let cancelled = false;
-    QRCode.toDataURL(payload, { width: 220, margin: 1 })
-      .then((url) => {
-        if (!cancelled) setQrCodeUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setQrCodeUrl(null);
+  // Creates a real, persisted PaymentTransaction and fetches its QR code —
+  // this is what the customer actually scans, tied to a unique server-side
+  // reference (not a throwaway client-generated one).
+  async function createQrTransaction() {
+    setIsCreatingQr(true);
+    try {
+      const response = await fetch("/api/payments/qr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: total }),
       });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to generate QR payment");
+      }
+      const { transaction, qrCodeDataUrl } = await response.json();
+      setQrTransaction(transaction);
+      setQrCodeUrl(qrCodeDataUrl);
+      setVerifyReference(transaction.reference);
+      setVerifyPaidAmount(total.toFixed(2));
+    } catch (error) {
+      toast.error("QR payment error", {
+        description: error instanceof Error ? error.message : "Could not generate the QR code",
+      });
+    } finally {
+      setIsCreatingQr(false);
+    }
+  }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [walletReference, storeName, total]);
+  function handleScreenshotSelected(file: File) {
+    const allowed = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Invalid file type", { description: "Only PNG, JPG, JPEG, or WEBP images are accepted" });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("File too large", { description: "Maximum size is 5MB" });
+      return;
+    }
+    setScreenshotFile(file);
+    setScreenshotPreviewUrl(URL.createObjectURL(file));
+  }
+
+  async function submitPaymentVerification() {
+    if (!qrTransaction) return;
+    if (!verifyReference.trim()) {
+      toast.error("Transaction reference required");
+      return;
+    }
+    const paidAmountValue = parseFloat(verifyPaidAmount);
+    if (!Number.isFinite(paidAmountValue) || paidAmountValue <= 0) {
+      toast.error("Enter a valid paid amount");
+      return;
+    }
+    if (!screenshotFile) {
+      toast.error("Payment screenshot required", {
+        description: "Upload the customer's payment confirmation screenshot",
+      });
+      return;
+    }
+
+    setIsSubmittingVerification(true);
+    try {
+      const uploadForm = new FormData();
+      uploadForm.append("file", screenshotFile);
+      uploadForm.append("folder", "payments");
+      const uploadResponse = await fetch("/api/upload", { method: "POST", body: uploadForm });
+      const uploadData = await uploadResponse.json();
+      if (!uploadResponse.ok) throw new Error(uploadData.message || "Failed to upload screenshot");
+
+      const verifyResponse = await fetch(`/api/payments/qr/${qrTransaction.id}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transactionReference: verifyReference.trim(),
+          paidAmount: paidAmountValue,
+          screenshotUrl: uploadData.url,
+        }),
+      });
+      const verifyData = await verifyResponse.json();
+      if (!verifyResponse.ok) throw new Error(verifyData.message || "Failed to submit verification");
+
+      setQrTransaction({ id: verifyData.id, reference: verifyData.reference, status: verifyData.status });
+
+      const confirmResponse = await fetch(`/api/payments/qr/${qrTransaction.id}/confirm`, { method: "POST" });
+      const confirmData = await confirmResponse.json();
+      if (!confirmResponse.ok) throw new Error(confirmData.message || "Failed to confirm payment");
+
+      setQrTransaction({ id: confirmData.id, reference: confirmData.reference, status: confirmData.status });
+      toast.success("Payment verified", { description: "You can now complete the sale" });
+    } catch (error) {
+      toast.error("Verification failed", {
+        description: error instanceof Error ? error.message : "Could not verify this payment",
+      });
+    } finally {
+      setIsSubmittingVerification(false);
+      setShowVerifyConfirm(false);
+    }
+  }
 
   const handlePayment = async () => {
     if (!customerInfo.name.trim()) {
@@ -183,9 +281,9 @@ export function CheckoutDialog({
       }
     }
 
-    if (paymentMethod === "DIGITAL_WALLET" && !walletConfirmed) {
-      toast.error("Payment not confirmed", {
-        description: "Please confirm the customer has scanned and paid via the QR code",
+    if (paymentMethod === "DIGITAL_WALLET" && qrTransaction?.status !== "VERIFIED") {
+      toast.error("Payment not verified", {
+        description: "Verify the QR payment (reference, amount, and screenshot) before completing the sale",
       });
       return;
     }
@@ -222,9 +320,8 @@ export function CheckoutDialog({
           paymentReference:
             paymentMethod === "CARD"
               ? `**** ${cardNumber.replace(/\s+/g, "").slice(-4)}`
-              : paymentMethod === "DIGITAL_WALLET"
-              ? walletReference
               : null,
+          paymentTransactionId: paymentMethod === "DIGITAL_WALLET" ? qrTransaction?.id : undefined,
           changeGiven: change,
           couponCode: coupon?.code,
           promotionId: coupon ? undefined : promotion?.id,
@@ -287,9 +384,12 @@ export function CheckoutDialog({
       setCardHolder("");
       setCardNumber("");
       setCardCvc("");
-      setWalletConfirmed(false);
-      setWalletReference("");
+      setQrTransaction(null);
       setQrCodeUrl(null);
+      setVerifyReference("");
+      setVerifyPaidAmount("");
+      setScreenshotFile(null);
+      setScreenshotPreviewUrl(null);
       setPaymentMethod("CASH");
     } else {
       onOpenChange(false);
@@ -444,7 +544,7 @@ export function CheckoutDialog({
             )}
 
             {paymentMethod === "DIGITAL_WALLET" && (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 <div className="rounded-lg border p-4 bg-muted/20 flex flex-col items-center gap-3">
                   <p className="text-sm font-medium flex items-center gap-2">
                     <QrCode className="h-4 w-4" />
@@ -464,29 +564,130 @@ export function CheckoutDialog({
                       <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
                   )}
-                  <p className="text-lg font-bold text-primary">{formatCurrency(total)}</p>
-                  <p className="text-xs text-muted-foreground">Ref: {walletReference}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant={walletConfirmed ? "secondary" : "outline"}
-                  className="w-full"
-                  onClick={() => {
-                    setWalletConfirmed(true);
-                    toast.success("Payment confirmed", {
-                      description: "Digital payment marked as received",
-                    });
-                  }}
-                >
-                  {walletConfirmed ? (
+                  <p className="text-lg font-bold text-primary">Amount Due: {formatCurrency(total)}</p>
+                  {qrTransaction && (
                     <>
-                      <Check className="mr-2 h-4 w-4" />
-                      Payment Confirmed
+                      <p className="text-xs text-muted-foreground">Ref: {qrTransaction.reference}</p>
+                      <Badge variant={qrTransaction.status === "VERIFIED" ? "default" : "secondary"}>
+                        Payment Status: {qrTransaction.status === "PENDING" ? "Awaiting Payment" : qrTransaction.status.replace(/_/g, " ")}
+                      </Badge>
                     </>
-                  ) : (
-                    "Confirm Payment Received"
                   )}
-                </Button>
+                </div>
+
+                {qrTransaction && qrTransaction.status !== "VERIFIED" && (
+                  <div className="rounded-lg border p-4 space-y-3">
+                    <p className="text-sm font-semibold">Payment Verification</p>
+                    <div className="space-y-2">
+                      <Label>Transaction Reference Number</Label>
+                      <Input
+                        value={verifyReference}
+                        onChange={(e) => setVerifyReference(e.target.value)}
+                        placeholder="e.g. TXN123456789"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Paid Amount</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={verifyPaidAmount}
+                        onChange={(e) => setVerifyPaidAmount(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Payment Screenshot</Label>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        id="payment-screenshot-input"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleScreenshotSelected(file);
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => document.getElementById("payment-screenshot-input")?.click()}
+                      >
+                        <Upload className="mr-2 h-4 w-4" />
+                        {screenshotFile ? "Change Screenshot" : "Upload Screenshot"}
+                      </Button>
+                      {screenshotPreviewUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={screenshotPreviewUrl}
+                          alt="Payment screenshot preview"
+                          className="rounded-md border max-h-40 mx-auto"
+                        />
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      className="w-full"
+                      disabled={isSubmittingVerification}
+                      onClick={() => setShowVerifyConfirm(true)}
+                    >
+                      {isSubmittingVerification ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Check className="mr-2 h-4 w-4" />
+                      )}
+                      Verify &amp; Complete Payment
+                    </Button>
+                  </div>
+                )}
+
+                {qrTransaction?.status === "VERIFIED" && (
+                  <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex items-center gap-2 text-primary text-sm font-medium">
+                    <Check className="h-4 w-4" />
+                    Payment verified — you can now complete the sale
+                  </div>
+                )}
+
+                <AlertDialog open={showVerifyConfirm} onOpenChange={setShowVerifyConfirm}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Verify Payment</AlertDialogTitle>
+                      <AlertDialogDescription asChild>
+                        <div className="space-y-1 text-sm">
+                          <div className="flex justify-between">
+                            <span>Expected Amount:</span>
+                            <span className="font-medium text-foreground">{formatCurrency(total)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Paid Amount:</span>
+                            <span className="font-medium text-foreground">
+                              {formatCurrency(parseFloat(verifyPaidAmount) || 0)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Reference:</span>
+                            <span className="font-medium text-foreground">{verifyReference}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span>Evidence:</span>
+                            <span className="flex items-center gap-1 font-medium text-foreground">
+                              <ImageIcon className="h-3.5 w-3.5" />
+                              {screenshotFile ? "Attached" : "Missing"}
+                            </span>
+                          </div>
+                          <p className="pt-2">Are you sure this payment has been verified?</p>
+                        </div>
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel disabled={isSubmittingVerification}>Cancel</AlertDialogCancel>
+                      <AlertDialogAction disabled={isSubmittingVerification} onClick={submitPaymentVerification}>
+                        {isSubmittingVerification && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                        Confirm Payment
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             )}
 
@@ -536,7 +737,7 @@ export function CheckoutDialog({
               disabled={
                 isProcessing ||
                 (paymentMethod === "CASH" && isInsufficientAmount) ||
-                (paymentMethod === "DIGITAL_WALLET" && !walletConfirmed)
+                (paymentMethod === "DIGITAL_WALLET" && qrTransaction?.status !== "VERIFIED")
               }
               onClick={handlePayment}
             >

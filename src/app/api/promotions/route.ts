@@ -3,9 +3,17 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logCreate } from "@/lib/audit";
 import { nonNegative } from "@/lib/utils";
+import { isManagementRole } from "@/lib/authz";
 
 export async function GET() {
   try {
+    // Not used by POS (active promotions there come via a server-rendered
+    // prop) — safe to restrict to management roles.
+    const session = await auth();
+    if (!session || !isManagementRole(session.user.role)) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const promotions = await prisma.promotion.findMany({
       include: {
         products: {

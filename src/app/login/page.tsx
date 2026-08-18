@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { signIn, useSession } from "next-auth/react";
+import { signIn, useSession, getSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,10 +22,11 @@ export default function LoginPage() {
     password: "",
   });
 
-  // Redirect if already logged in
+  // Redirect if already logged in. Cashiers go straight to the POS —
+  // they don't have an admin dashboard to land on (see middleware.ts).
   useEffect(() => {
     if (status === "authenticated" && session?.user) {
-      router.push("/dashboard");
+      router.push(session.user.role === "CASHIER" ? "/pos" : "/dashboard");
     }
   }, [session, status, router]);
 
@@ -48,7 +49,8 @@ export default function LoginPage() {
         toast.success("Welcome!", {
           description: "Login successful",
         });
-        router.push("/dashboard");
+        const freshSession = await getSession();
+        router.push(freshSession?.user?.role === "CASHIER" ? "/pos" : "/dashboard");
         router.refresh();
       }
     } catch {

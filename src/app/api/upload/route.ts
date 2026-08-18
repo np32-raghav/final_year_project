@@ -3,11 +3,18 @@ import { auth } from "@/lib/auth";
 import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
+import { isManagementRole } from "@/lib/authz";
+
+// Product images are a management function (ADMIN/MANAGER only). Payment
+// screenshots are uploaded by whoever is completing the sale — including a
+// CASHIER — as part of the QR payment verification workflow (§13), so that
+// folder is allowed for any authenticated staff member.
+const CASHIER_ALLOWED_FOLDERS = new Set(["payments"]);
 
 export async function POST(request: Request) {
   try {
     const session = await auth();
-    if (!session || !["ADMIN", "MANAGER"].includes(session.user.role)) {
+    if (!session?.user) {
       return NextResponse.json(
         { message: "Unauthorized" },
         { status: 401 }
@@ -17,6 +24,14 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
     const folder = (formData.get("folder") as string) || "products";
+
+    const isAllowed = isManagementRole(session.user.role) || CASHIER_ALLOWED_FOLDERS.has(folder);
+    if (!isAllowed) {
+      return NextResponse.json(
+        { message: "Unauthorized" },
+        { status: 401 }
+      );
+    }
 
     if (!file) {
       return NextResponse.json(

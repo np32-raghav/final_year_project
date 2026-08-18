@@ -18,6 +18,9 @@ import {
   PawPrint,
   Store,
   History,
+  Boxes,
+  DatabaseBackup,
+  UserCircle,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { useStoreSettings } from "@/lib/store-settings";
@@ -45,6 +48,37 @@ interface User {
   image?: string;
 }
 
+// CASHIER gets an intentionally separate, minimal menu (POS + their own
+// profile) rather than a filtered-down version of the admin menu — this
+// mirrors the route-level restriction in middleware.ts (a fail-closed
+// allowlist, not a blocklist), so there's no risk of a new admin section
+// leaking into the cashier sidebar just because someone forgot to exclude
+// the CASHIER role from its `roles` list.
+const cashierMenuItems = [
+  {
+    title: "Main",
+    items: [
+      {
+        title: "Point of Sale",
+        href: "/pos",
+        icon: Store,
+        roles: ["CASHIER"],
+      },
+    ],
+  },
+  {
+    title: "Account",
+    items: [
+      {
+        title: "My Profile",
+        href: "/dashboard/profile",
+        icon: UserCircle,
+        roles: ["CASHIER"],
+      },
+    ],
+  },
+];
+
 const menuItems = [
   {
     title: "Main",
@@ -53,19 +87,25 @@ const menuItems = [
         title: "Dashboard",
         href: "/dashboard",
         icon: LayoutDashboard,
-        roles: ["ADMIN", "MANAGER", "CASHIER"],
+        roles: ["ADMIN", "MANAGER"],
       },
       {
         title: "Point of Sale",
         href: "/pos",
         icon: Store,
-        roles: ["ADMIN", "MANAGER", "CASHIER"],
+        roles: ["ADMIN", "MANAGER"],
       },
     ],
   },
   {
     title: "Inventory",
     items: [
+      {
+        title: "Inventory",
+        href: "/dashboard/inventory",
+        icon: Boxes,
+        roles: ["ADMIN", "MANAGER"],
+      },
       {
         title: "Products",
         href: "/dashboard/products",
@@ -147,6 +187,12 @@ const menuItems = [
         roles: ["ADMIN", "MANAGER"],
       },
       {
+        title: "Backups",
+        href: "/dashboard/settings/backups",
+        icon: DatabaseBackup,
+        roles: ["ADMIN"],
+      },
+      {
         title: "Settings",
         href: "/dashboard/settings",
         icon: Settings,
@@ -160,7 +206,8 @@ export function DashboardSidebar({ user }: { user: User }) {
   const pathname = usePathname();
   const { storeName } = useStoreSettings();
 
-  const filteredMenuItems = menuItems
+  const sourceMenuItems = user.role === "CASHIER" ? cashierMenuItems : menuItems;
+  const filteredMenuItems = sourceMenuItems
     .map((group) => ({
       ...group,
       items: group.items.filter((item) =>
@@ -175,7 +222,7 @@ export function DashboardSidebar({ user }: { user: User }) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <Link href="/dashboard" className="flex items-center gap-3">
+              <Link href={user.role === "CASHIER" ? "/pos" : "/dashboard"} className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground">
                   <PawPrint className="h-5 w-5" />
                 </div>

@@ -20,12 +20,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
-import { Search, Eye, Receipt, ShoppingCart, Download, Loader2, RotateCcw } from "lucide-react";
+import { Search, Receipt, ShoppingCart, Download, Loader2, RotateCcw, QrCode, ImageIcon } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useCurrency } from "@/lib/currency";
 import { type Serialized } from "@/lib/utils";
-import type { Sale, SaleItem, Product, ProductVariant, User, Coupon, Promotion } from "@prisma/client";
+import type { Sale, SaleItem, Product, ProductVariant, User, Coupon, Promotion, PaymentTransaction } from "@prisma/client";
 
 type SaleWithRelations = Serialized<Sale & {
   user: Pick<User, "name" | "email">;
@@ -35,7 +35,17 @@ type SaleWithRelations = Serialized<Sale & {
   })[];
   coupon: Coupon | null;
   promotion: Promotion | null;
+  paymentTransaction: (PaymentTransaction & { verifiedBy: Pick<User, "name"> | null }) | null;
 }>;
+
+const paymentStatusColors: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
+  PENDING: "outline",
+  AWAITING_VERIFICATION: "secondary",
+  VERIFIED: "default",
+  REJECTED: "destructive",
+  FAILED: "destructive",
+  REFUNDED: "secondary",
+};
 
 interface SalesTableProps {
   sales: SaleWithRelations[];
@@ -263,20 +273,32 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
               <TableHead className="text-center">Payment</TableHead>
               <TableHead className="text-right">Total</TableHead>
               <TableHead className="text-center">Status</TableHead>
-              <TableHead className="w-[50px]"></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredSales.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={7} className="text-center py-12">
                   <Receipt className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
                   <p className="text-muted-foreground">No sales found</p>
                 </TableCell>
               </TableRow>
             ) : (
               filteredSales.map((sale) => (
-                <TableRow key={sale.id}>
+                <TableRow
+                  key={sale.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`View details for sale ${sale.receiptNumber}`}
+                  onClick={() => setSelectedSale(sale)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedSale(sale);
+                    }
+                  }}
+                  className="cursor-pointer hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-muted/50"
+                >
                   <TableCell>
                     <code className="text-sm bg-muted px-2 py-1 rounded">
                       {sale.receiptNumber}
@@ -323,15 +345,6 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
                     <Badge variant={statusColors[sale.status]}>
                       {sale.status === "COMPLETED" ? "Completed" : sale.status}
                     </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setSelectedSale(sale)}
-                    >
-                      <Eye className="h-4 w-4" />
-                    </Button>
                   </TableCell>
                 </TableRow>
               ))
@@ -481,6 +494,61 @@ export function SalesTable({ sales, earliestDate }: SalesTableProps) {
                   </div>
                 )}
               </div>
+
+              {selectedSale.paymentTransaction && (
+                <>
+                  <Separator />
+                  <div className="space-y-2">
+                    <h4 className="font-semibold flex items-center gap-2">
+                      <QrCode className="h-4 w-4" />
+                      Payment Verification
+                    </h4>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Status:</span>
+                      <Badge variant={paymentStatusColors[selectedSale.paymentTransaction.status] || "outline"}>
+                        {selectedSale.paymentTransaction.status.replace(/_/g, " ")}
+                      </Badge>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Provider:</span>
+                      <span className="capitalize">{selectedSale.paymentTransaction.provider}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Reference:</span>
+                      <code className="bg-muted px-2 py-0.5 rounded text-sm">
+                        {selectedSale.paymentTransaction.reference}
+                      </code>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Expected:</span>
+                      <span>{formatCurrency(selectedSale.paymentTransaction.amountExpected)}</span>
+                    </div>
+                    {selectedSale.paymentTransaction.amountPaid !== null && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Paid:</span>
+                        <span>{formatCurrency(selectedSale.paymentTransaction.amountPaid)}</span>
+                      </div>
+                    )}
+                    {selectedSale.paymentTransaction.verifiedBy && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Verified by:</span>
+                        <span>{selectedSale.paymentTransaction.verifiedBy.name}</span>
+                      </div>
+                    )}
+                    {selectedSale.paymentTransaction.screenshotUrl && (
+                      <a
+                        href={selectedSale.paymentTransaction.screenshotUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2 text-sm text-primary hover:underline"
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                        View payment screenshot
+                      </a>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </SheetContent>

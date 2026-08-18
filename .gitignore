@@ -42,3 +42,6 @@ next-env.d.ts
 
 /src/generated/prisma
 /public/uploads
+
+# automatic system backups (server-side only, never committed)
+/backups

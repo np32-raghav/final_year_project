@@ -30,6 +30,8 @@ model User {
   sales         Sale[]
   inventoryLogs InventoryLog[]
   purchases     Purchase[]
+  paymentTransactionsCreated  PaymentTransaction[] @relation("PaymentCreatedBy")
+  paymentTransactionsVerified PaymentTransaction[] @relation("PaymentVerifiedBy")
 
   @@map("users")
 }
@@ -71,6 +73,7 @@ model Product {
   taxRate         Decimal          @default(0) @db.Decimal(5, 2)
   stockQuantity   Int              @default(0)
   lowStockThreshold Int            @default(10)
+  maxStockThreshold Int?           // High-stock threshold; falls back to a configurable multiplier of lowStockThreshold when unset (see lib/inventory.ts)
   unit            String           @default("unit")
   image           String?
   isActive        Boolean          @default(true)
@@ -322,6 +325,7 @@ model Sale {
   customerPhone String?
   customerEmail String?
   notes         String?
+  paymentTransactionId String?      @unique
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -330,6 +334,7 @@ model Sale {
   promotion     Promotion?    @relation(fields: [promotionId], references: [id])
   coupon        Coupon?       @relation(fields: [couponId], references: [id])
   items         SaleItem[]
+  paymentTransaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id])
 
   @@map("sales")
 }
@@ -397,4 +402,61 @@ model AuditLog {
   @@index([userId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ==================== QR PAYMENTS ====================
+
+enum PaymentStatus {
+  PENDING
+  AWAITING_VERIFICATION
+  VERIFIED
+  REJECTED
+  FAILED
+  REFUNDED
+}
+
+model PaymentTransaction {
+  id                String        @id @default(cuid())
+  reference         String        @unique   // Cashier/customer-facing TXN reference
+  provider          String        @default("manual") // "manual" today; env-configurable for a real gateway later
+  providerReference String?       // Set by a real gateway's API response, when integrated
+  amountExpected    Decimal       @db.Decimal(10, 2)
+  amountPaid        Decimal?      @db.Decimal(10, 2)
+  status            PaymentStatus @default(PENDING)
+  screenshotUrl     String?
+  notes             String?
+  createdById       String
+  verifiedById      String?
+  verifiedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relations
+  createdBy  User  @relation("PaymentCreatedBy", fields: [createdById], references: [id])
+  verifiedBy User? @relation("PaymentVerifiedBy", fields: [verifiedById], references: [id])
+  sale       Sale?
+
+  @@index([status])
+  @@map("payment_transactions")
+}
+
+// ==================== BACKUPS ====================
+
+enum BackupStatus {
+  IN_PROGRESS
+  SUCCESS
+  FAILED
+}
+
+model BackupRecord {
+  id           String       @id @default(cuid())
+  filename     String
+  status       BackupStatus @default(IN_PROGRESS)
+  sizeBytes    Int?
+  triggeredBy  String       // "scheduler" | "manual:<userId>"
+  errorMessage String?
+  startedAt    DateTime     @default(now())
+  completedAt  DateTime?
+
+  @@map("backup_records")
 }

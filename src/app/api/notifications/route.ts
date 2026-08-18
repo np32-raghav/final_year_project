@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { isManagementRole } from "@/lib/authz";
 
 export async function GET() {
   try {
+    // Low-stock alerts, recent (company-wide) sales, and pending purchase
+    // orders are all management/business-intelligence data — not shown to
+    // cashiers (see DashboardHeader, which hides the bell for CASHIER too).
     const session = await auth();
-    if (!session?.user) {
+    if (!session?.user || !isManagementRole(session.user.role)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

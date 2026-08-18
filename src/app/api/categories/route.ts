@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { isManagementRole } from "@/lib/authz";
 
 export async function GET() {
   try {
+    // Not used by POS (categories there come via a server-rendered prop) —
+    // safe to restrict to management roles.
+    const session = await auth();
+    if (!session || !isManagementRole(session.user.role)) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const categories = await prisma.category.findMany({
       include: {
         parent: true,

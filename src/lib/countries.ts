@@ -45,7 +45,7 @@ export const countries: Country[] = [
   { code: "CL", name: "Chile", flag: "🇨🇱", currency: "CLP", currencySymbol: "$", phoneCode: "+56" },
   { code: "CO", name: "Colombia", flag: "🇨🇴", currency: "COP", currencySymbol: "$", phoneCode: "+57" },
   { code: "PE", name: "Peru", flag: "🇵🇪", currency: "PEN", currencySymbol: "S/", phoneCode: "+51" },
-  { code: "NP", name: "Nepal", flag: "🇳🇵", currency: "NPR", currencySymbol: "रू", phoneCode: "+977" },
+  { code: "NP", name: "Nepal", flag: "🇳🇵", currency: "NPR", currencySymbol: "Rs.", phoneCode: "+977" },
   { code: "BD", name: "Bangladesh", flag: "🇧🇩", currency: "BDT", currencySymbol: "৳", phoneCode: "+880" },
   { code: "PK", name: "Pakistan", flag: "🇵🇰", currency: "PKR", currencySymbol: "₨", phoneCode: "+92" },
   { code: "LK", name: "Sri Lanka", flag: "🇱🇰", currency: "LKR", currencySymbol: "Rs", phoneCode: "+94" },

@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { DashboardSidebar } from "@/components/dashboard/sidebar";
 import { DashboardHeader } from "@/components/dashboard/header";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
+import { isCashierAllowedPath } from "@/lib/cashier-access";
 
 export default async function DashboardLayout({
   children,
@@ -28,12 +30,24 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
+  // Second, independent enforcement point (deliberately redundant with
+  // src/proxy.ts): every /dashboard/* page renders through this layout, so
+  // this check catches a CASHIER reaching a restricted page even if the
+  // route-level redirect were ever bypassed or misconfigured — it doesn't
+  // rely on the middleware having run correctly.
+  if (session.user.role === "CASHIER") {
+    const pathname = (await headers()).get("x-pathname") ?? "";
+    if (!isCashierAllowedPath(pathname)) {
+      redirect("/pos");
+    }
+  }
+
   return (
     <SidebarProvider>
       <DashboardSidebar user={session.user} />
       <SidebarInset>
         <DashboardHeader user={session.user} />
-        <main className="flex-1 overflow-auto p-6 bg-background">
+        <main className="flex-1 min-w-0 overflow-auto p-6 bg-background">
           {children}
         </main>
       </SidebarInset>

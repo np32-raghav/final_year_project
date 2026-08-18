@@ -15,7 +15,8 @@ export async function getStoreSettings() {
       storeEmail: settingsMap.store_email || "",
       receiptFooter: settingsMap.receipt_footer || "Thank you for your purchase!",
       // Optional branding used by outbound emails/receipts when configured.
-      currencySymbol: settingsMap.currency_symbol || "$",
+      // Defaults to the store's default currency (NPR/Rs.), not USD.
+      currencySymbol: settingsMap.currency_symbol || "Rs",
       storeLogoUrl: settingsMap.store_logo_url || "",
     };
   } catch {
@@ -26,7 +27,7 @@ export async function getStoreSettings() {
       storePhone: "",
       storeEmail: "",
       receiptFooter: "Thank you for your purchase!",
-      currencySymbol: "$",
+      currencySymbol: "Rs",
       storeLogoUrl: "",
     };
   }

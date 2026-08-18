@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { isManagementRole } from "@/lib/authz";
 
 export async function GET() {
   try {
+    const session = await auth();
+    if (!session || !isManagementRole(session.user.role)) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const suppliers = await prisma.supplier.findMany({
       include: {
         _count: {

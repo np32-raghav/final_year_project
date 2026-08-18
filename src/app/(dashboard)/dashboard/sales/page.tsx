@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SalesTable } from "@/components/dashboard/sales/sales-table";
 import { serialize } from "@/lib/utils";
 import {
-  DollarSign,
+  Banknote,
   ShoppingCart,
   TrendingUp,
   Users,
@@ -77,6 +77,9 @@ async function getSales() {
       },
       coupon: true,
       promotion: true,
+      paymentTransaction: {
+        include: { verifiedBy: { select: { name: true } } },
+      },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -94,7 +97,7 @@ async function StatsCards() {
           <CardTitle className="text-sm font-medium text-muted-foreground">
             Today&apos;s Sales
           </CardTitle>
-          <DollarSign className="h-5 w-5 text-primary" />
+          <Banknote className="h-5 w-5 text-primary" />
         </CardHeader>
         <CardContent>
           <div className="text-2xl font-bold"><CurrencyAmount amount={stats.today.total} /></div>

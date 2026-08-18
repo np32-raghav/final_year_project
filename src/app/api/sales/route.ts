@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { getStoreSettings } from "@/lib/store-settings.server";
 import { sendOrderConfirmationEmail, type OrderConfirmationItem } from "@/lib/email";
+import { isManagementRole } from "@/lib/authz";
 
 function toDecimal(value: number) {
   return new Prisma.Decimal(value.toFixed(2));
@@ -17,7 +18,10 @@ function normalizeNumber(value: unknown, fallback = 0) {
 export async function GET(request: Request) {
   try {
     const session = await auth();
-    if (!session) {
+    // Company-wide sales history/revenue is management data (§8/§14) — a
+    // cashier only ever needs POST (to create their own sale), never this
+    // list endpoint.
+    if (!session || !isManagementRole(session.user.role)) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
@@ -47,6 +51,9 @@ export async function GET(request: Request) {
         },
         coupon: true,
         promotion: true,
+        paymentTransaction: {
+          include: { verifiedBy: { select: { name: true } } },
+        },
       },
       orderBy: { createdAt: "desc" },
       take: limit ? parseInt(limit) : undefined,
@@ -223,6 +230,43 @@ export async function POST(request: Request) {
     const amountPaid = Math.max(0, normalizeNumber(data.amountPaid, total));
     const changeGiven = Math.max(0, amountPaid - total);
 
+    const paymentMethod = String(data.paymentMethod || "CASH") as "CASH" | "CARD" | "DIGITAL_WALLET" | "BANK_TRANSFER" | "MIXED";
+    let paymentTransactionId: string | null = null;
+
+    if (paymentMethod === "DIGITAL_WALLET") {
+      // A QR/digital-wallet sale can only be completed once its payment has
+      // been explicitly verified by a cashier (see /api/payments/qr) — never
+      // just because a QR was generated or a screenshot was uploaded.
+      paymentTransactionId = data.paymentTransactionId ? String(data.paymentTransactionId) : null;
+      if (!paymentTransactionId) {
+        return NextResponse.json(
+          { message: "A verified QR payment is required to complete this sale" },
+          { status: 400 }
+        );
+      }
+
+      const transaction = await prisma.paymentTransaction.findUnique({
+        where: { id: paymentTransactionId },
+        include: { sale: true },
+      });
+
+      if (!transaction) {
+        return NextResponse.json({ message: "Payment transaction not found" }, { status: 400 });
+      }
+      if (transaction.status !== "VERIFIED") {
+        return NextResponse.json(
+          { message: "This QR payment has not been verified yet" },
+          { status: 400 }
+        );
+      }
+      if (transaction.sale) {
+        return NextResponse.json(
+          { message: "This payment transaction is already linked to another sale" },
+          { status: 400 }
+        );
+      }
+    }
+
     const productIds: string[] = Array.from(new Set(items.map((item: { productId: string }) => item.productId)));
     const existingProducts = await prisma.product.findMany({
       where: { id: { in: productIds } },
@@ -253,13 +297,14 @@ export async function POST(request: Request) {
           discountAmount: toDecimal(discountAmount),
           taxAmount: toDecimal(taxAmount),
           total: toDecimal(total),
-          paymentMethod: String(data.paymentMethod || "CASH") as "CASH" | "CARD" | "DIGITAL_WALLET" | "BANK_TRANSFER" | "MIXED",
+          paymentMethod,
           amountPaid: toDecimal(amountPaid),
           changeGiven: toDecimal(changeGiven),
           customerName: data.customerName || null,
           customerPhone: data.customerPhone || null,
           customerEmail: data.customerEmail || null,
           notes: data.notes || null,
+          paymentTransactionId,
         },
         include: {
           items: true,

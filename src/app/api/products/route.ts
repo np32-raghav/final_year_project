@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { Prisma } from "@prisma/client";
+import { isManagementRole } from "@/lib/authz";
 
 function toDecimal(value: number) {
   return new Prisma.Decimal(value.toFixed(2));
@@ -9,6 +10,14 @@ function toDecimal(value: number) {
 
 export async function GET() {
   try {
+    // Product management data (cost price, supplier, full catalog) — not
+    // used by POS (which gets its product list via a server-rendered prop),
+    // so this is safe to restrict to management roles.
+    const session = await auth();
+    if (!session || !isManagementRole(session.user.role)) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const products = await prisma.product.findMany({
       include: {
         category: true,

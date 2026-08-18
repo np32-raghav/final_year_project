@@ -367,7 +367,7 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
                   <Label className="text-xs text-muted-foreground">Currency Code</Label>
                   <div className="flex items-center gap-2 p-2 rounded bg-background">
                     <span className="font-mono font-semibold text-lg">
-                      {settings.currency || "USD"}
+                      {settings.currency || "NPR"}
                     </span>
                   </div>
                 </div>
@@ -375,7 +375,7 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
                   <Label className="text-xs text-muted-foreground">Symbol</Label>
                   <div className="flex items-center gap-2 p-2 rounded bg-background">
                     <span className="font-semibold text-2xl text-primary">
-                      {settings.currency_symbol || "$"}
+                      {settings.currency_symbol || "Rs."}
                     </span>
                   </div>
                 </div>
@@ -481,7 +481,7 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
               <div className="rounded-lg border p-4 bg-muted/30">
                 <p className="text-xs text-muted-foreground mb-2">Price Preview</p>
                 <p className="text-lg font-semibold">
-                  {settings.currency_symbol || "$"}99.99 {settings.currency || "USD"}
+                  {settings.currency_symbol || "Rs."}99.99 {settings.currency || "NPR"}
                 </p>
               </div>
             )}

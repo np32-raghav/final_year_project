@@ -10,17 +10,17 @@ import {
 } from "recharts";
 import { useCurrency } from "@/lib/currency";
 
-const data = [
-  { name: "Mon", sales: 1200, orders: 45 },
-  { name: "Tue", sales: 1800, orders: 52 },
-  { name: "Wed", sales: 1400, orders: 38 },
-  { name: "Thu", sales: 2100, orders: 65 },
-  { name: "Fri", sales: 2800, orders: 78 },
-  { name: "Sat", sales: 3200, orders: 95 },
-  { name: "Sun", sales: 1900, orders: 58 },
-];
+export interface SalesChartPoint {
+  name: string;
+  sales: number;
+  orders: number;
+}
 
-export function SalesChart() {
+interface SalesChartProps {
+  data: SalesChartPoint[];
+}
+
+export function SalesChart({ data }: SalesChartProps) {
   const { symbol: currencySymbol } = useCurrency();
 
   return (

@@ -1,5 +1,9 @@
+import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { SettingsForm } from "@/components/dashboard/settings/settings-form";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { DatabaseBackup, ArrowRight } from "lucide-react";
 
 async function getSettings() {
   const settings = await prisma.setting.findMany();
@@ -21,6 +25,28 @@ export default async function SettingsPage() {
           Configure your store settings
         </p>
       </div>
+
+      <Card>
+        <CardContent className="flex items-center justify-between py-4">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center">
+              <DatabaseBackup className="h-5 w-5 text-primary" />
+            </div>
+            <div>
+              <p className="font-medium">Backups</p>
+              <p className="text-sm text-muted-foreground">
+                Automatic 24-hour backups, history, and restore
+              </p>
+            </div>
+          </div>
+          <Button variant="outline" asChild>
+            <Link href="/dashboard/settings/backups">
+              Manage Backups
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
 
       <SettingsForm initialSettings={settings} />
     </div>

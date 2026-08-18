@@ -64,8 +64,10 @@ export function useCurrency() {
   return context;
 }
 
-// Utility function for server components or when context is not available
-export function formatCurrency(amount: number | string, symbol: string = "$"): string {
+// Utility function for server components or when context is not available.
+// Defaults to the store's default currency (NPR/Rs.) rather than USD — pass
+// an explicit symbol (e.g. from getStoreSettings()) whenever one is known.
+export function formatCurrency(amount: number | string, symbol: string = "Rs"): string {
   const num = typeof amount === "string" ? parseFloat(amount) : amount;
   if (isNaN(num)) return `${symbol}0.00`;
   return `${symbol}${num.toFixed(2)}`;

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { nonNegative } from "@/lib/utils";
+import { isManagementRole } from "@/lib/authz";
 
 function generatePurchaseNumber() {
   const date = new Date();
@@ -18,6 +19,11 @@ function toDecimal(value: number) {
 
 export async function GET() {
   try {
+    const session = await auth();
+    if (!session || !isManagementRole(session.user.role)) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const purchases = await prisma.purchase.findMany({
       include: {
         supplier: true,
@@ -45,7 +51,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    if (!session?.user || !isManagementRole(session.user.role)) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 

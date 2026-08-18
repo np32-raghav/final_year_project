@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma, type PurchaseStatus } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { isManagementRole } from "@/lib/authz";
 
 function toDecimal(value: number) {
   return new Prisma.Decimal(value.toFixed(2));
@@ -13,7 +14,7 @@ export async function PATCH(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    if (!session?.user || !isManagementRole(session.user.role)) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 

@@ -420,14 +420,16 @@ export function POSTerminal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => router.push("/dashboard")}
-            >
-              <LayoutDashboard className="h-4 w-4 sm:mr-2" />
-              <span className="hidden sm:inline">Dashboard</span>
-            </Button>
+            {user.role !== "CASHIER" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => router.push("/dashboard")}
+              >
+                <LayoutDashboard className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Dashboard</span>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

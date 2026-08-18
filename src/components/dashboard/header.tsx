@@ -123,12 +123,18 @@ export function DashboardHeader({ user }: { user: User }) {
     }
   };
 
+  // Notifications surface low-stock/sales/purchase business data — the
+  // backing API (§26) rejects CASHIER outright, so don't bother polling it
+  // for a cashier session.
+  const showNotifications = user.role !== "CASHIER";
+
   useEffect(() => {
+    if (!showNotifications) return;
     fetchNotifications();
     // Refresh every 30 seconds
     const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [showNotifications]);
 
   const handleNotificationClick = (id: string, link: string) => {
     persistReadIds(new Set([...readIds, id]));
@@ -175,6 +181,7 @@ export function DashboardHeader({ user }: { user: User }) {
       </div>
 
       <div className="flex items-center gap-2">
+        {showNotifications && (
         <DropdownMenu open={isOpen} onOpenChange={setIsOpen}>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="relative">
@@ -300,6 +307,7 @@ export function DashboardHeader({ user }: { user: User }) {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
 
         <DropdownMenu>
   <DropdownMenuTrigger asChild>

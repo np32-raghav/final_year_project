@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hash } from "bcryptjs";
+import { assertNotRemovingLastAdmin, LastAdminError } from "@/lib/admin-guard";
 
 export async function GET(
   request: Request,
@@ -132,22 +133,38 @@ export async function PUT(
       updateData.password = await hash(password, 12);
     }
 
-    const user = await prisma.user.update({
-      where: { id },
-      data: updateData,
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    // Would this update take an active admin out of the ADMIN role or
+    // deactivate them? Checked+applied inside one transaction so the
+    // active-admin count can't go stale between the check and the write —
+    // this is enforced here regardless of what the frontend sends.
+    const wouldLeaveAdminRole = currentUser.role === "ADMIN" && typeof role === "string" && role !== "ADMIN";
+    const wouldDeactivate = currentUser.role === "ADMIN" && updateData.isActive === false;
+    const targetIsCurrentlyActiveAdmin =
+      currentUser.role === "ADMIN" && currentUser.isActive && (wouldLeaveAdminRole || wouldDeactivate);
+
+    const user = await prisma.$transaction(async (tx) => {
+      await assertNotRemovingLastAdmin(tx, id, targetIsCurrentlyActiveAdmin);
+
+      return tx.user.update({
+        where: { id },
+        data: updateData,
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
     });
 
     return NextResponse.json(user);
   } catch (error) {
+    if (error instanceof LastAdminError) {
+      return NextResponse.json({ message: error.message }, { status: 400 });
+    }
     console.error("Error updating user:", error);
     return NextResponse.json(
       { message: "Error updating user" },
@@ -196,25 +213,34 @@ export async function DELETE(
       return NextResponse.json({ message: "User not found" }, { status: 404 });
     }
 
-    // If user has sales, deactivate instead of delete
-    if (user._count.sales > 0) {
-      await prisma.user.update({
-        where: { id },
-        data: { isActive: false },
-      });
-      return NextResponse.json({
-        message: "User deactivated (has associated sales)",
-        deactivated: true,
-      });
-    }
+    const targetIsCurrentlyActiveAdmin = user.role === "ADMIN" && user.isActive;
 
-    // Delete user if no sales
-    await prisma.user.delete({
-      where: { id },
+    const result = await prisma.$transaction(async (tx) => {
+      await assertNotRemovingLastAdmin(tx, id, targetIsCurrentlyActiveAdmin);
+
+      // If user has sales, deactivate instead of delete
+      if (user._count.sales > 0) {
+        await tx.user.update({
+          where: { id },
+          data: { isActive: false },
+        });
+        return { deactivated: true };
+      }
+
+      // Delete user if no sales
+      await tx.user.delete({ where: { id } });
+      return { deactivated: false };
     });
 
-    return NextResponse.json({ message: "User deleted successfully" });
+    return NextResponse.json(
+      result.deactivated
+        ? { message: "User deactivated (has associated sales)", deactivated: true }
+        : { message: "User deleted successfully" }
+    );
   } catch (error) {
+    if (error instanceof LastAdminError) {
+      return NextResponse.json({ message: error.message }, { status: 400 });
+    }
     console.error("Error deleting user:", error);
     return NextResponse.json(
       { message: "Error deleting user" },
